@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Dictée du devis</title>
+<style>
+  :root { --bleu: #0F1E3D; --orange: #C4520F; --gris: #475467; --bord: #D0D5DD; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #F5F6F8; color: #101828; }
+  header { background: var(--bleu); color: #fff; padding: 18px 20px; }
+  header .sub { font-size: 13px; opacity: .75; }
+  header h1 { margin: 2px 0 0; font-size: 22px; }
+  main { max-width: 640px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  .mic { width: 112px; height: 112px; border-radius: 50%; border: none; background: var(--bleu); color: #fff; display: grid; place-items: center; margin: 8px auto 0; cursor: pointer; box-shadow: 0 6px 18px rgba(15,30,61,.25); }
+  .mic svg { width: 48px; height: 48px; }
+  .mic.rec { background: #D92D20; animation: pouls 1.2s infinite; }
+  @keyframes pouls { 0% { box-shadow: 0 0 0 0 rgba(217,45,32,.5); } 70% { box-shadow: 0 0 0 22px rgba(217,45,32,0); } 100% { box-shadow: 0 0 0 0 rgba(217,45,32,0); } }
+  .etat { text-align: center; font-weight: 600; min-height: 22px; }
+  .aide { text-align: center; color: var(--gris); font-size: 14px; }
+  textarea { width: 100%; min-height: 160px; font: inherit; font-size: 17px; padding: 12px; border: 1px solid var(--bord); border-radius: 12px; background: #fff; resize: vertical; }
+  .btn { width: 100%; min-height: 52px; border: none; border-radius: 12px; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; }
+  .b-ok { background: var(--orange); color: #fff; }
+  .b-sec { background: #fff; color: var(--bleu); border: 1px solid var(--bord); }
+  .alerte { background: #FFFAEB; border: 1px solid #FEC84B; color: #93370D; border-radius: 12px; padding: 12px; font-size: 15px; display: none; }
+  .ok { background: #ECFDF3; border: 1px solid #75E0A7; color: #085D3A; border-radius: 12px; padding: 12px; font-size: 15px; display: none; }
+</style>
+</head>
+<body>
+<header><div class="sub">Devis</div><h1>Dictez les travaux</h1></header>
+<main>
+  <button id="mic" class="mic" aria-label="Commencer ou arrêter la dictée">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><path d="M12 17v5"></path></svg>
+  </button>
+  <div id="etat" class="etat">Touchez le micro et parlez</div>
+  <div class="aide">Ex. : « plaquettes avant à changer, vidange et filtre à huile »</div>
+  <div id="alerte" class="alerte"></div>
+  <textarea id="texte" placeholder="Le texte dicté s'affiche ici. Vous pouvez aussi le corriger au clavier."></textarea>
+  <button id="envoyer" class="btn b-ok">Terminé · mettre dans le devis</button>
+  <button id="effacer" class="btn b-sec">Effacer et recommencer</button>
+  <div id="ok" class="ok"></div>
+</main>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var ta = document.getElementById('texte'), bouton = document.getElementById('mic'), etat = document.getElementById('etat');
+  var alerte = document.getElementById('alerte'), ok = document.getElementById('ok');
+  ta.value = params.get('t') || '';
+  var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var reco = null, actif = false, base = '';
+
+  function montrer(el, msg) { el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+  function arreter() { actif = false; bouton.classList.remove('rec'); etat.textContent = 'Dictée arrêtée · touchez le micro pour continuer'; if (reco) { try { reco.stop(); } catch (e) {} } }
+
+  if (!R) {
+    bouton.disabled = true; bouton.style.opacity = .4;
+    etat.textContent = 'Dictée indisponible sur ce navigateur';
+    montrer(alerte, 'Ouvrez cette page dans Chrome (ordinateur, Android) ou Safari (iPhone, Mac). Vous pouvez aussi écrire les travaux ci-dessous.');
+  }
+
+  function demarrer() {
+    reco = new R();
+    reco.lang = params.get('lang') || 'fr-FR';
+    // Chrome Android répète les résultats en mode continu : on y relance la reconnaissance à chaque fin de phrase.
+    reco.continuous = !/Android/i.test(navigator.userAgent);
+    reco.interimResults = true;
+    var finals = '';
+    base = ta.value ? ta.value.replace(/\s+$/, '') + ' ' : '';
+    reco.onstart = function () { finals = ''; base = ta.value ? ta.value.replace(/\s+$/, '') + ' ' : ''; };
+    reco.onresult = function (ev) {
+      var enCours = '';
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        if (ev.results[i].isFinal) finals += ev.results[i][0].transcript + ' ';
+        else enCours += ev.results[i][0].transcript;
+      }
+      ta.value = (base + finals + enCours).replace(/\s+/g, ' ').replace(/^\s+/, '');
+    };
+    reco.onerror = function (ev) {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        actif = false; bouton.classList.remove('rec');
+        etat.textContent = 'Micro refusé';
+        montrer(alerte, 'Autorisez le micro pour cette page (icône du cadenas dans la barre d’adresse, ou Réglages > Safari > Micro sur iPhone), puis réessayez.');
+      } else if (ev.error === 'no-speech') {
+        etat.textContent = 'Je n’entends rien · parlez plus près du téléphone';
+      }
+    };
+    reco.onend = function () {
+      if (actif) { try { reco.start(); return; } catch (e) {} }
+      bouton.classList.remove('rec');
+    };
+    reco.start();
+    actif = true; bouton.classList.add('rec'); etat.textContent = 'J’écoute… touchez à nouveau pour arrêter';
+    montrer(alerte, '');
+  }
+
+  bouton.addEventListener('click', function () {
+    if (!R) return;
+    if (actif) { arreter(); return; }
+    try { demarrer(); } catch (e) { montrer(alerte, 'Impossible de démarrer la dictée : ' + e.message); }
+  });
+
+  document.getElementById('effacer').addEventListener('click', function () { if (actif) arreter(); ta.value = ''; base = ''; });
+
+  document.getElementById('envoyer').addEventListener('click', function () {
+    if (actif) arreter();
+    var texte = ta.value.trim();
+    if (!texte) { montrer(alerte, 'Rien à envoyer : dictez ou écrivez les travaux.'); return; }
+    if (window.opener && !window.opener.closed) {
+      try {
+        window.opener.postMessage({ type: 'alpineflow-dictee', texte: texte }, '*');
+        montrer(ok, 'Envoyé dans le devis. Vous pouvez fermer cette page.');
+        setTimeout(function () { window.close(); }, 400);
+        return;
+      } catch (e) {}
+    }
+    var copie = navigator.clipboard ? navigator.clipboard.writeText(texte) : Promise.reject();
+    copie.then(function () {
+      montrer(ok, 'Texte copié. Revenez à l’app, touchez la zone « Ce qu’il faut faire » et collez-le.');
+    }).catch(function () {
+      ta.select();
+      montrer(ok, 'Sélectionnez le texte, copiez-le, puis collez-le dans l’app.');
+    });
+  });
+})();
+</script>
+</body>
+</html>
