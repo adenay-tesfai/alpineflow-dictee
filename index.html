@@ -85,7 +85,7 @@
       // Dictée du téléphone indisponible ici (ex. navigateur intégré, réseau) : on passe à l'enregistrement.
       navEchoue = true;
       if (peutEnregistrer && serveurDispo) { etat.textContent = 'Touchez à nouveau le micro pour dicter'; montrer(alerte, ''); }
-      else { etat.textContent = 'Dictée indisponible'; montrer(alerte, 'La dictée ne marche pas dans ce navigateur (' + ev.error + '). Ouvrez la page dans Safari ou Chrome, ou utilisez le micro du clavier pour écrire ci-dessous.'); }
+      else { modeClavier(); }
     };
     reco.onend = function () {
       if (actifNav) {
@@ -101,6 +101,15 @@
     etat.textContent = 'J’écoute… parlez, le texte s’affiche en direct';
   }
   function arreterNavigateur() { actifNav = false; bouton.classList.remove('rec'); try { reco && reco.stop(); } catch (e) {} }
+
+  /* ---- Mode clavier (gratuit, tous les téléphones) : le micro du clavier écrit dans la zone de texte ---- */
+  function modeClavier() {
+    actifNav = false; bouton.classList.remove('rec');
+    etat.textContent = 'Touchez le 🎤 du clavier et parlez';
+    montrer(alerte, 'Sur ce navigateur, la dictée passe par le clavier : touchez la zone de texte ci-dessous si le clavier n’est pas ouvert, puis le micro 🎤 du clavier, et parlez. Le texte s’écrit tout seul ; touchez ensuite « Terminé ».');
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
+  }
 
   /* ---- 2. Secours : enregistrement + transcription ElevenLabs côté serveur (si configurée) ---- */
   var flux = null, rec = null, morceaux = [], enCours = false, serveurDispo = false;
@@ -142,7 +151,8 @@
     }).catch(function () { bouton.disabled = false; etat.textContent = 'Pas de connexion'; montrer(alerte, 'Vérifiez la connexion internet puis réessayez.'); });
   }
 
-  if (!R && !peutEnregistrer) { bouton.disabled = true; etat.textContent = 'Micro indisponible sur ce navigateur'; montrer(alerte, 'Écrivez le texte ci-dessous (le micro du clavier marche aussi).'); }
+  // Pas de dictée intégrée au navigateur (ex. Chrome sur iPhone, page ouverte depuis une autre app) : on annonce tout de suite le mode clavier.
+  if (!R) etat.textContent = 'Touchez le micro, puis le 🎤 du clavier';
 
   bouton.addEventListener('click', function () {
     if (enCours) { arreterEnregistrement(); return; }
@@ -157,7 +167,7 @@
       });
       return;
     }
-    montrer(alerte, 'Dictée indisponible dans ce navigateur. Ouvrez la page dans Safari ou Chrome, ou utilisez le micro du clavier pour écrire ci-dessous.');
+    modeClavier();
   });
   document.getElementById('effacer').addEventListener('click', function () { if (enCours) arreterEnregistrement(); if (actifNav) arreterNavigateur(); ta.value = ''; });
 
