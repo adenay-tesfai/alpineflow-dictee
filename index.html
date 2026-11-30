@@ -64,9 +64,49 @@
       .then(function (r) { return r.json(); });
   }
 
-  /* ---- 1. Enregistrement + transcription ElevenLabs (tous navigateurs) ---- */
-  var flux = null, rec = null, morceaux = [], enCours = false, serveurOk = !!code, R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  /* ---- 1. Dictée du téléphone (gratuite, texte en direct) : utilisée en premier ---- */
+  var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var reco = null, actifNav = false, navEchoue = false, departs = [];
+  function demarrerNavigateur() {
+    reco = new R(); reco.lang = 'fr-FR'; reco.interimResults = true;
+    reco.continuous = !/Android/i.test(navigator.userAgent);
+    var base = '', finals = '';
+    reco.onstart = function () { finals = ''; base = ta.value.trim() ? ta.value.trim() + ' ' : ''; departs.push(Date.now()); };
+    reco.onresult = function (ev) {
+      var tmp = '';
+      for (var i = ev.resultIndex; i < ev.results.length; i++) { if (ev.results[i].isFinal) finals += ev.results[i][0].transcript + ' '; else tmp += ev.results[i][0].transcript; }
+      ta.value = (base + finals + tmp).replace(/\s+/g, ' ').replace(/^\s+/, '');
+      etat.textContent = 'J’écoute… touchez le micro quand vous avez fini';
+    };
+    reco.onerror = function (ev) {
+      if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+      actifNav = false; bouton.classList.remove('rec');
+      if (ev.error === 'not-allowed') { etat.textContent = 'Micro refusé'; montrer(alerte, 'Autorisez le micro pour cette page (réglages du navigateur), puis réessayez.'); return; }
+      // Dictée du téléphone indisponible ici (ex. navigateur intégré, réseau) : on passe à l'enregistrement.
+      navEchoue = true;
+      if (peutEnregistrer && serveurDispo) { etat.textContent = 'Touchez à nouveau le micro pour dicter'; montrer(alerte, ''); }
+      else { etat.textContent = 'Dictée indisponible'; montrer(alerte, 'La dictée ne marche pas dans ce navigateur (' + ev.error + '). Ouvrez la page dans Safari ou Chrome, ou utilisez le micro du clavier pour écrire ci-dessous.'); }
+    };
+    reco.onend = function () {
+      if (actifNav) {
+        // Le téléphone coupe après un silence : on relance, sauf s'il s'arrête en boucle sans rien entendre.
+        var recents = departs.filter(function (t) { return Date.now() - t < 4000; });
+        if (recents.length < 4) { try { reco.start(); return; } catch (e) {} }
+      }
+      actifNav = false; bouton.classList.remove('rec');
+      if (ta.value.trim()) etat.textContent = 'C’est noté · touchez « Terminé » pour envoyer, ou le micro pour continuer';
+      else etat.textContent = 'Touchez le micro et parlez';
+    };
+    departs = []; reco.start(); actifNav = true; bouton.classList.add('rec'); montrer(alerte, '');
+    etat.textContent = 'J’écoute… parlez, le texte s’affiche en direct';
+  }
+  function arreterNavigateur() { actifNav = false; bouton.classList.remove('rec'); try { reco && reco.stop(); } catch (e) {} }
+
+  /* ---- 2. Secours : enregistrement + transcription ElevenLabs côté serveur (si configurée) ---- */
+  var flux = null, rec = null, morceaux = [], enCours = false, serveurDispo = false;
   var peutEnregistrer = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  // Le serveur répond « sansCle » si la transcription n'est pas configurée.
+  if (code) appel('transcrire', { code: '', audio: '' }).then(function (r) { serveurDispo = !(r && r.sansCle); }).catch(function () {});
   function typeAudio() {
     var t = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/ogg'];
     for (var i = 0; i < t.length; i++) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t[i])) return t[i];
@@ -82,7 +122,7 @@
       rec.ondataavailable = function (e) { if (e.data && e.data.size) morceaux.push(e.data); };
       rec.onstop = transcrire;
       rec.start();
-      enCours = true; bouton.classList.add('rec'); etat.textContent = 'J’écoute… touchez à nouveau quand vous avez fini';
+      enCours = true; bouton.classList.add('rec'); etat.textContent = 'J’enregistre… touchez à nouveau quand vous avez fini';
       montrer(alerte, '');
     });
   }
@@ -97,46 +137,27 @@
     bouton.disabled = true; etat.textContent = 'Transcription…';
     versB64(blob).then(function (b64) { return appel('transcrire', { code: code, audio: b64, mime: type }); }).then(function (r) {
       bouton.disabled = false;
-      if (r && r.ok) { ajouter(r.texte); etat.textContent = r.texte ? 'C’est noté · vous pouvez continuer ou appuyer sur Terminé' : 'Je n’ai rien entendu · réessayez'; return; }
-      if (r && r.sansCle) { serveurOk = false; etat.textContent = 'Touchez le micro et parlez'; montrer(alerte, 'Transcription serveur indisponible : la dictée du navigateur prend le relais.'); return; }
-      etat.textContent = 'Problème de transcription'; montrer(alerte, (r && r.message) || 'Réessayez.');
+      if (r && r.ok) { ajouter(r.texte); etat.textContent = r.texte ? 'C’est noté · touchez « Terminé » pour envoyer' : 'Je n’ai rien entendu · réessayez'; return; }
+      etat.textContent = 'Problème de transcription'; montrer(alerte, (r && r.message) || 'Réessayez, ou écrivez le texte ci-dessous.');
     }).catch(function () { bouton.disabled = false; etat.textContent = 'Pas de connexion'; montrer(alerte, 'Vérifiez la connexion internet puis réessayez.'); });
   }
 
-  /* ---- 2. Secours : reconnaissance vocale du navigateur ---- */
-  var reco = null, actifNav = false;
-  function demarrerNavigateur() {
-    reco = new R(); reco.lang = 'fr-FR'; reco.continuous = !/Android/i.test(navigator.userAgent); reco.interimResults = true;
-    var base = '', finals = '';
-    reco.onstart = function () { finals = ''; base = ta.value.trim() ? ta.value.trim() + ' ' : ''; };
-    reco.onresult = function (ev) {
-      var tmp = '';
-      for (var i = ev.resultIndex; i < ev.results.length; i++) { if (ev.results[i].isFinal) finals += ev.results[i][0].transcript + ' '; else tmp += ev.results[i][0].transcript; }
-      ta.value = (base + finals + tmp).replace(/\s+/g, ' ').replace(/^\s+/, '');
-    };
-    reco.onerror = function (ev) {
-      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { actifNav = false; bouton.classList.remove('rec'); etat.textContent = 'Micro refusé'; montrer(alerte, 'Autorisez le micro pour cette page, puis réessayez.'); }
-    };
-    reco.onend = function () { if (actifNav) { try { reco.start(); return; } catch (e) {} } bouton.classList.remove('rec'); };
-    reco.start(); actifNav = true; bouton.classList.add('rec'); etat.textContent = 'J’écoute… touchez à nouveau pour arrêter';
-  }
-  function arreterNavigateur() { actifNav = false; bouton.classList.remove('rec'); etat.textContent = 'Dictée arrêtée'; try { reco && reco.stop(); } catch (e) {} }
-
-  if (!peutEnregistrer && !R) { bouton.disabled = true; etat.textContent = 'Micro indisponible sur ce navigateur'; montrer(alerte, 'Mettez votre navigateur à jour, ou écrivez le texte ci-dessous.'); }
+  if (!R && !peutEnregistrer) { bouton.disabled = true; etat.textContent = 'Micro indisponible sur ce navigateur'; montrer(alerte, 'Écrivez le texte ci-dessous (le micro du clavier marche aussi).'); }
 
   bouton.addEventListener('click', function () {
     if (enCours) { arreterEnregistrement(); return; }
     if (actifNav) { arreterNavigateur(); return; }
-    if (peutEnregistrer && serveurOk) {
+    if (R && !navEchoue) {
+      try { demarrerNavigateur(); return; } catch (e) { navEchoue = true; }
+    }
+    if (peutEnregistrer && serveurDispo) {
       demarrerEnregistrement().catch(function (e) {
         var refus = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
         montrer(alerte, refus ? 'Le micro est refusé. Autorisez-le pour cette page (réglages du navigateur), puis réessayez.' : 'Micro introuvable : ' + ((e && e.message) || e));
       });
-    } else if (R) {
-      try { demarrerNavigateur(); } catch (e) { montrer(alerte, 'Impossible de démarrer la dictée : ' + e.message); }
-    } else {
-      montrer(alerte, 'Dictée indisponible ici. Écrivez le texte ci-dessous.');
+      return;
     }
+    montrer(alerte, 'Dictée indisponible dans ce navigateur. Ouvrez la page dans Safari ou Chrome, ou utilisez le micro du clavier pour écrire ci-dessous.');
   });
   document.getElementById('effacer').addEventListener('click', function () { if (enCours) arreterEnregistrement(); if (actifNav) arreterNavigateur(); ta.value = ''; });
 
